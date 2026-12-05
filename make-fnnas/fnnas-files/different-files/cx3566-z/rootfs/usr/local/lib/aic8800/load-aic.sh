@@ -5,8 +5,15 @@
 # probe races the bsp chip-init (NULL deref in aicbsp_get_feature if fdrv
 # probes first), so wait until bsp/mmc2 log activity settles before
 # loading fdrv.
+# Modules are vermagic-bound: fnOS first-boot setup updates the kernel
+# 6.18.18-trim -> 6.18.18.c1202-trim, so ship both builds and pick by
+# uname -r. Fail loudly instead of exiting 0 with no wlan0.
 set -u
-KO_DIR=/usr/local/lib/aic8800
+KO_BASE=/usr/local/lib/aic8800
+case "$(uname -r)" in
+    6.18.18.c1202-trim) KO_DIR="$KO_BASE/c1202" ;;
+    *) KO_DIR="$KO_BASE" ;;
+esac
 
 # The kernel only trusts the upstream-signed regulatory database.
 ln -sf /lib/firmware/regulatory.db-upstream /etc/alternatives/regulatory.db
@@ -17,7 +24,12 @@ ln -sf /lib/firmware/regulatory.db.p7s-upstream /etc/alternatives/regulatory.db.
 
 modprobe cfg80211 2>/dev/null
 modprobe bluetooth 2>/dev/null
-[ -d /sys/module/aic8800_bsp ] || insmod "$KO_DIR/aic8800_bsp.ko"
+if [ ! -d /sys/module/aic8800_bsp ]; then
+    insmod "$KO_DIR/aic8800_bsp.ko" || {
+        echo "load-aic: insmod aic8800_bsp failed (kernel $(uname -r), $KO_DIR)" >&2
+        exit 1
+    }
+fi
 echo fe2c0000.mmc > /sys/bus/platform/drivers/dwmmc_rockchip/unbind 2>/dev/null
 sleep 2
 echo fe2c0000.mmc > /sys/bus/platform/drivers/dwmmc_rockchip/bind 2>/dev/null
@@ -30,6 +42,18 @@ for i in $(seq 1 30); do
   prev=$n; sleep 1
 done
 
-[ -d /sys/module/aic8800_fdrv ] || insmod "$KO_DIR/aic8800_fdrv.ko"
+if [ ! -d /sys/module/aic8800_fdrv ]; then
+    # aicwf_dbg_level=3: errors/warnings only (default floods DEBUG+TRACE)
+    insmod "$KO_DIR/aic8800_fdrv.ko" aicwf_dbg_level=3 || {
+        echo "load-aic: insmod aic8800_fdrv failed (kernel $(uname -r), $KO_DIR)" >&2
+        exit 1
+    }
+fi
 modprobe aic_btusb 2>/dev/null
-exit 0
+
+for i in $(seq 1 10); do
+  [ -e /sys/class/net/wlan0 ] && exit 0
+  sleep 1
+done
+echo "load-aic: wlan0 did not appear (kernel $(uname -r), $KO_DIR)" >&2
+exit 1

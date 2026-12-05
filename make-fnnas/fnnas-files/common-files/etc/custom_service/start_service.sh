@@ -134,6 +134,14 @@ if [[ "${FDTFILE}" == "rk3566-cx3566-z.dtb" ]]; then
         fi
         systemctl mask ${u}.service >/dev/null 2>&1
     done
+    # The base image was trimmed of libxcb-dri2-0, which the fnOS
+    # mali-driver app package depends on (its installer runs dpkg
+    # directly and cannot resolve dependencies). Install the bundled
+    # copy offline, once.
+    if ! dpkg -s libxcb-dri2-0 >/dev/null 2>&1 && [[ -f "/usr/local/lib/cx3566-z/libxcb-dri2-0_1.15-1_arm64.deb" ]]; then
+        dpkg -i "/usr/local/lib/cx3566-z/libxcb-dri2-0_1.15-1_arm64.deb" >/dev/null 2>&1
+        log_message "Installed libxcb-dri2-0 (mali-driver dependency) for CX3566-Z."
+    fi
     systemctl daemon-reload >/dev/null 2>&1
     (
         systemctl enable --now phy-led.service >/dev/null 2>&1
